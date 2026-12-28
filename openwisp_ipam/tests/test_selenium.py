@@ -38,9 +38,9 @@ class TestSubnet(SeleniumTestMixin, CreateModelsMixin, StaticLiveServerTestCase)
         self.wait_until(EC.invisibility_of_element_located((By.ID, "graph-loading")))
         reserved = self.find_element(
             by=By.XPATH,
-            value='//*[@id="graph"]//*[text()="Reserved"]',
+            value='//*[@id="graph"]//*[text()="Reserved: 1"]',
         )
-        self.assertEqual(reserved.text, "Reserved")
+        self.assertEqual(reserved.text, "Reserved: 1")
         trace = reserved.parent.execute_script(
             "var trace = document.getElementById('graph').data[0];"
             "return {"
@@ -48,7 +48,7 @@ class TestSubnet(SeleniumTestMixin, CreateModelsMixin, StaticLiveServerTestCase)
             "customdata: trace.customdata,"
             "hovertemplate: trace.hovertemplate,"
             "labels: trace.labels,"
-            "text: trace.text || null,"
+            "text: trace.text,"
             "textinfo: trace.textinfo,"
             "values: trace.values"
             "};"
@@ -56,14 +56,14 @@ class TestSubnet(SeleniumTestMixin, CreateModelsMixin, StaticLiveServerTestCase)
         version = reserved.parent.execute_script("return Plotly.version;")
         self.assertEqual(version, "2.35.2")
         self.assertEqual(trace["values"], [4, 1, 1])
-        self.assertEqual(trace["labels"], ["Available", "Reserved", "Used"])
+        self.assertEqual(trace["labels"], ["Available: 4", "Reserved: 1", "Used: 1"])
         self.assertEqual(trace["colors"], ["#498b26", "#fea500", "#a72d1d"])
         self.assertEqual(trace["customdata"], ["available", "reserved", "used"])
-        self.assertIsNone(trace["text"])
-        self.assertEqual(trace["textinfo"], "percent")
+        self.assertEqual(trace["text"], ["66.67%", "16.67%", "16.67%"])
+        self.assertEqual(trace["textinfo"], "text")
         self.assertEqual(
             trace["hovertemplate"],
-            "%{value:,.0f} %{customdata} addresses (%{percent:.2%})<extra></extra>",
+            "%{value:,.0f} %{customdata} addresses (%{hovertext})<extra></extra>",
         )
         reserved_slice = self.find_element(
             by=By.CSS_SELECTOR,
@@ -78,6 +78,47 @@ class TestSubnet(SeleniumTestMixin, CreateModelsMixin, StaticLiveServerTestCase)
         )
         tooltip = self.find_element(by=By.CSS_SELECTOR, value=".hovertext")
         self.assertEqual(tooltip.text, "1 reserved addresses (16.67%)")
+        self.assert_no_browser_errors()
+
+    def test_subnet_allocation_graph_small_share(self):
+        subnet = self._create_subnet(subnet="10.0.0.0/16")
+        self._create_ipaddress(ip_address="10.0.0.1", subnet=subnet)
+        self.login()
+        self.open(reverse(f"admin:{self.app_label}_subnet_change", args=[subnet.id]))
+        self.wait_until(EC.invisibility_of_element_located((By.ID, "graph-loading")))
+        chart = self.web_driver.execute_script(
+            "var graph = document.getElementById('graph'),"
+            "box = function (selector) {"
+            "  var rect = graph.querySelector(selector).getBoundingClientRect();"
+            "  return {left: rect.left, right: rect.right, top: rect.top,"
+            "    bottom: rect.bottom, x: rect.left + rect.width / 2,"
+            "    y: rect.top + rect.height / 2};"
+            "};"
+            "return {"
+            "text: graph.data[0].text,"
+            "labels: graph.data[0].labels,"
+            "annotation: graph.querySelector('.annotation-text').textContent,"
+            "pie: box('.slice path'), label: box('.annotation-text'),"
+            "title: box('.gtitle'), legend: box('.legend')"
+            "};"
+        )
+        self.assertEqual(chart["text"], ["", "0%", "<0.01%"])
+        self.assertEqual(chart["annotation"], ">99.99%")
+        self.assertEqual(
+            chart["labels"], ["Available: 65,533", "Reserved: 0", "Used: 1"]
+        )
+        pie, label = chart["pie"], chart["label"]
+        self.assertAlmostEqual(label["x"], pie["x"], delta=2)
+        self.assertAlmostEqual(label["y"], pie["y"], delta=2)
+        self.assertAlmostEqual(chart["title"]["x"], pie["x"], delta=2)
+        self.assertLess(chart["title"]["bottom"], pie["top"])
+        self.assertGreater(chart["legend"]["left"], pie["right"])
+        self.assertLess(
+            chart["legend"]["left"] - pie["right"],
+            40,
+            "The legend should be placed next to the pie.",
+        )
+        self.assertGreater(chart["legend"]["bottom"], pie["y"])
         self.assert_no_browser_errors()
 
     def test_subnet_visual_display(self):

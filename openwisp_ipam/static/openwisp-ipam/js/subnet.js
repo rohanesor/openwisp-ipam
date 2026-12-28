@@ -199,31 +199,80 @@ function initHostsInfiniteScroll(
   onUpdate();
 }
 
+function formatAllocationShare(value, total) {
+  "use strict";
+  // Plotly rounds percentages, so one used address in a large subnet
+  // would be reported as 0% used and 100% available.
+  if (value === 0 || value === total) {
+    return value === 0 ? "0%" : "100%";
+  }
+  var share = (value / total) * 100;
+  if (share < 0.01) {
+    return "<0.01%";
+  }
+  if (share > 99.99) {
+    return ">99.99%";
+  }
+  return parseFloat(share.toFixed(2)) + "%";
+}
+
 function initSubnetAllocationGraph($, allocationUrl, labels, title) {
   "use strict";
   var rootStyle = getComputedStyle(document.documentElement),
-    addresses = gettext("addresses");
+    addresses = gettext("addresses"),
+    graph = document.getElementById("graph"),
+    height = 450,
+    margin = { t: 60, r: 20, b: 20, l: 20 };
   $.ajax({
     type: "GET",
     url: allocationUrl,
     success: function (allocation) {
-      var values = [allocation.available, allocation.reserved, allocation.used];
+      var values = [allocation.available, allocation.reserved, allocation.used],
+        total = allocation.available + allocation.reserved + allocation.used,
+        shares = values.map(function (value) {
+          return formatAllocationShare(value, total);
+        }),
+        sliceText = shares.slice(),
+        annotations = [],
+        plotWidth = graph.clientWidth - margin.l - margin.r,
+        radius = Math.min(plotWidth, height - margin.t - margin.b) / 2,
+        textColor = rootStyle.getPropertyValue("--ow-color-white").trim(),
+        i;
+      for (i = 0; i < values.length; i += 1) {
+        // Plotly centers the label of a slice covering the whole pie, but
+        // places the label of an almost full slice at its centroid, far
+        // below the center. Show such a label at the center instead.
+        if (values[i] && values[i] !== total && values[i] / total >= 0.99) {
+          sliceText[i] = "";
+          annotations.push({
+            text: shares[i],
+            x: 0.5,
+            y: 0.5,
+            showarrow: false,
+            font: { size: 18, color: textColor },
+          });
+        }
+      }
       Plotly.newPlot(
         "graph",
         [
           {
             values: values,
-            labels: labels,
+            labels: labels.map(function (label, index) {
+              return label + ": " + values[index].toLocaleString();
+            }),
             customdata: labels.map(function (label) {
               return label.toLowerCase();
             }),
+            text: sliceText,
+            hovertext: shares,
             type: "pie",
             sort: false,
             hovertemplate:
               "%{value:,.0f} %{customdata} " +
               addresses +
-              " (%{percent:.2%})<extra></extra>",
-            textinfo: "percent",
+              " (%{hovertext})<extra></extra>",
+            textinfo: "text",
             marker: {
               colors: [
                 rootStyle.getPropertyValue("--ow-color-success").trim(),
@@ -233,11 +282,24 @@ function initSubnetAllocationGraph($, allocationUrl, labels, title) {
             },
             textfont: {
               size: 18,
-              color: rootStyle.getPropertyValue("--ow-color-white").trim(),
+              color: textColor,
             },
           },
         ],
-        { title: title },
+        {
+          title: { text: title, x: 0.5, xref: "paper" },
+          height: height,
+          margin: margin,
+          annotations: annotations,
+          // Keep the legend next to the lower-right edge of the pie
+          // instead of the far right of the canvas.
+          legend: {
+            x: 0.5 + (radius + 20) / plotWidth,
+            xanchor: "left",
+            y: 0,
+            yanchor: "bottom",
+          },
+        },
       ).then(
         function () {
           $("#graph-loading").addClass("hide");
